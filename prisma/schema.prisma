@@ -1,0 +1,339 @@
+// Axenyx Car Marketplace Database Schema
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// User Management
+model User {
+  id            String    @id @default(cuid())
+  email         String    @unique
+  name          String?
+  image         String?
+  role          UserRole  @default(BUYER)
+  kycStatus     KYCStatus @default(PENDING)
+  phone         String?
+  emailVerified DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  // Relations
+  accounts      Account[]
+  sessions      Session[]
+  profile       Profile?
+  listings      Listing[]
+  purchases     Transaction[] @relation("Buyer")
+  sales         Transaction[] @relation("Seller")
+  sentMessages  Message[]     @relation("Sender")
+  receivedMessages Message[]  @relation("Receiver")
+  bookings      Booking[]
+  favorites     Favorite[]
+  reviews       Review[]      @relation("ReviewAuthor")
+  receivedReviews Review[]    @relation("ReviewTarget")
+
+  @@map("users")
+}
+
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String? @db.Text
+  access_token      String? @db.Text
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String? @db.Text
+  session_state     String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+  @@map("accounts")
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("sessions")
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+  @@map("verificationtokens")
+}
+
+// User Profiles
+model Profile {
+  id              String  @id @default(cuid())
+  userId          String  @unique
+  bio             String?
+  dealershipName  String?
+  businessLicense String?
+  rating          Float   @default(0)
+  reviewCount     Int     @default(0)
+  address         String?
+  city            String?
+  state           String?
+  zipCode         String?
+  country         String  @default("US")
+  website         String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("profiles")
+}
+
+// Vehicle Listings
+model Listing {
+  id             String        @id @default(cuid())
+  sellerId       String
+  title          String
+  description    String        @db.Text
+  make           String
+  model          String
+  year           Int
+  price          Int           // in cents
+  originalPrice  Int?          // in cents
+  mileage        Int
+  fuelType       FuelType
+  transmission   Transmission
+  bodyType       BodyType?
+  exteriorColor  String?
+  interiorColor  String?
+  vin            String        @unique
+  condition      Condition     @default(USED)
+  status         ListingStatus @default(DRAFT)
+  
+  // EV-specific fields
+  evRange        Int?          // miles
+  batterySize    Float?        // kWh
+  chargingType   String?       // Type 1, Type 2, CCS, CHAdeMO
+  
+  // Location
+  address        String?
+  city           String
+  state          String
+  zipCode        String
+  country        String        @default("US")
+  latitude       Float?
+  longitude      Float?
+  
+  // Features and metadata
+  features       String[]      // JSON array of features
+  inspectionDate DateTime?
+  warrantyInfo   String?
+  
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+  
+  // Relations
+  seller         User          @relation(fields: [sellerId], references: [id])
+  images         ListingImage[]
+  transactions   Transaction[]
+  messages       Message[]
+  bookings       Booking[]
+  favorites      Favorite[]
+  reviews        Review[]
+
+  @@map("listings")
+}
+
+model ListingImage {
+  id        String  @id @default(cuid())
+  listingId String
+  url       String
+  altText   String?
+  order     Int     @default(0)
+  isPrimary Boolean @default(false)
+  
+  listing   Listing @relation(fields: [listingId], references: [id], onDelete: Cascade)
+
+  @@map("listing_images")
+}
+
+// Transactions & Payments
+model Transaction {
+  id               String            @id @default(cuid())
+  buyerId          String
+  sellerId         String
+  listingId        String
+  amount           Int               // in cents
+  depositAmount    Int?              // in cents
+  currency         String            @default("USD")
+  status           TransactionStatus @default(PENDING)
+  paymentIntentId  String?           // Stripe payment intent ID
+  transferId       String?           // Stripe transfer ID
+  escrowReleased   Boolean           @default(false)
+  
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+  completedAt      DateTime?
+  
+  // Relations
+  buyer            User              @relation("Buyer", fields: [buyerId], references: [id])
+  seller           User              @relation("Seller", fields: [sellerId], references: [id])
+  listing          Listing           @relation(fields: [listingId], references: [id])
+
+  @@map("transactions")
+}
+
+// Messaging System
+model Message {
+  id         String   @id @default(cuid())
+  fromUserId String
+  toUserId   String
+  listingId  String?
+  content    String   @db.Text
+  read       Boolean  @default(false)
+  createdAt  DateTime @default(now())
+  
+  // Relations
+  sender     User     @relation("Sender", fields: [fromUserId], references: [id])
+  receiver   User     @relation("Receiver", fields: [toUserId], references: [id])
+  listing    Listing? @relation(fields: [listingId], references: [id])
+
+  @@map("messages")
+}
+
+// Test Drive Bookings
+model Booking {
+  id         String        @id @default(cuid())
+  listingId  String
+  buyerId    String
+  timeSlot   DateTime
+  status     BookingStatus @default(PENDING)
+  notes      String?
+  createdAt  DateTime      @default(now())
+  updatedAt  DateTime      @updatedAt
+  
+  // Relations
+  listing    Listing       @relation(fields: [listingId], references: [id])
+  buyer      User          @relation(fields: [buyerId], references: [id])
+
+  @@map("bookings")
+}
+
+// User Favorites
+model Favorite {
+  id        String   @id @default(cuid())
+  userId    String
+  listingId String
+  createdAt DateTime @default(now())
+  
+  // Relations
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  listing   Listing  @relation(fields: [listingId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, listingId])
+  @@map("favorites")
+}
+
+// Reviews & Ratings
+model Review {
+  id          String     @id @default(cuid())
+  authorId    String
+  targetId    String     // User being reviewed
+  listingId   String?
+  rating      Int        // 1-5 stars
+  comment     String?    @db.Text
+  type        ReviewType @default(SELLER)
+  createdAt   DateTime   @default(now())
+  
+  // Relations
+  author      User       @relation("ReviewAuthor", fields: [authorId], references: [id])
+  target      User       @relation("ReviewTarget", fields: [targetId], references: [id])
+  listing     Listing?   @relation(fields: [listingId], references: [id])
+
+  @@map("reviews")
+}
+
+// Enums
+enum UserRole {
+  BUYER
+  SELLER
+  ADMIN
+}
+
+enum KYCStatus {
+  PENDING
+  VERIFIED
+  REJECTED
+}
+
+enum FuelType {
+  GASOLINE
+  DIESEL
+  ELECTRIC
+  HYBRID
+  PLUGIN_HYBRID
+}
+
+enum Transmission {
+  MANUAL
+  AUTOMATIC
+  CVT
+}
+
+enum BodyType {
+  SEDAN
+  SUV
+  COUPE
+  CONVERTIBLE
+  HATCHBACK
+  WAGON
+  TRUCK
+  VAN
+}
+
+enum Condition {
+  NEW
+  USED
+  CERTIFIED
+  DAMAGED
+}
+
+enum ListingStatus {
+  DRAFT
+  ACTIVE
+  PENDING
+  SOLD
+  INACTIVE
+}
+
+enum TransactionStatus {
+  PENDING
+  COMPLETED
+  CANCELLED
+  REFUNDED
+  DISPUTED
+}
+
+enum BookingStatus {
+  PENDING
+  CONFIRMED
+  CANCELLED
+  COMPLETED
+}
+
+enum ReviewType {
+  SELLER
+  BUYER
+  VEHICLE
+}
